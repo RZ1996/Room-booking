@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import room_booking.room_booking.dto.BookingDTO;
 import room_booking.room_booking.dto.BookingRequestDTO;
 import room_booking.room_booking.entity.Booking;
+import room_booking.room_booking.entity.IdempotencyKey;
 import room_booking.room_booking.entity.Room;
 import room_booking.room_booking.entity.State;
 import room_booking.room_booking.event.BookingCancelledEvent;
@@ -13,10 +14,12 @@ import room_booking.room_booking.event.BookingCreatedEvent;
 import room_booking.room_booking.exceptions.*;
 import room_booking.room_booking.mapper.BookingMapper;
 import room_booking.room_booking.repository.BookingRepository;
+import room_booking.room_booking.repository.IdempotencyKeyRepository;
 import room_booking.room_booking.repository.RoomRepository;
 import room_booking.room_booking.repository.UserRepository;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -27,16 +30,19 @@ public class BookingService {
     private final UserRepository userRepository;
     private final RoomRepository roomRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final IdempotencyKeyRepository idempotencyKeyRepository;
 
 
     public BookingService(BookingRepository bookingRepository, BookingMapper bookingMapper,
                           UserRepository userRepository, RoomRepository roomRepository,
-                          ApplicationEventPublisher eventPublisher){
+                          ApplicationEventPublisher eventPublisher,
+                          IdempotencyKeyRepository idempotencyKeyRepository){
         this.bookingRepository = bookingRepository;
         this.bookingMapper = bookingMapper;
         this.userRepository = userRepository;
         this.roomRepository = roomRepository;
         this.eventPublisher = eventPublisher;
+        this.idempotencyKeyRepository = idempotencyKeyRepository;
     }
 
     @Transactional(readOnly = true)
@@ -63,7 +69,15 @@ public class BookingService {
     }
 
     @Transactional
-    public BookingDTO createBooking(BookingRequestDTO bookingRequestDTO, Long userId){
+    public BookingDTO createBooking(BookingRequestDTO bookingRequestDTO, Long userId, String idempotencyKey){
+        if (idempotencyKey != null) {
+            if (idempotencyKey.isBlank() || idempotencyKey.length() > 100)
+                throw new InvalidIdempotencyKeyException("Idempotency-Key must have 1 to 100 characters");
+            Optional<IdempotencyKey> usedKey = idempotencyKeyRepository.findByIdempotencyKeyAndUserId(idempotencyKey, userId);
+            if (usedKey.isPresent()) {
+                return getBookingById(usedKey.get().getBookingId());
+            }
+        }
         Long countedBookings = bookingRepository.countByUserIdAndStateAndStartOfReservationGreaterThan(
                 userId, State.OPENED, LocalDateTime.now());
         if(countedBookings >= 5)
@@ -77,6 +91,9 @@ public class BookingService {
         booking.setRoom(room);
         booking.setState(State.OPENED);
         bookingRepository.save(booking);
+        if (idempotencyKey != null) {
+            saveIdempotencyKey(idempotencyKey, userId, booking.getId());
+        }
         eventPublisher.publishEvent(new BookingCreatedEvent(booking.getId(), booking.getUser().getEmail(),
                 room.getName(), booking.getStartOfReservation(), booking.getEndOfReservation()));
         return bookingMapper.mapBookingToBookingDTO(booking);
@@ -119,6 +136,15 @@ public class BookingService {
         bookingRepository.save(booking);
         eventPublisher.publishEvent(new BookingCancelledEvent(booking.getId(), booking.getUser().getEmail(),
                 booking.getRoom().getName(), booking.getStartOfReservation(), booking.getEndOfReservation()));
+    }
+
+    private void saveIdempotencyKey(String idempotencyKey, Long userId, Long bookingId){
+        IdempotencyKey key = new IdempotencyKey();
+        key.setIdempotencyKey(idempotencyKey);
+        key.setUserId(userId);
+        key.setBookingId(bookingId);
+        key.setCreatedAt(LocalDateTime.now());
+        idempotencyKeyRepository.save(key);
     }
 
     private void validateUser(Long ownerId, Long userId){

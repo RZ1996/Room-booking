@@ -43,9 +43,10 @@ public class BookingController {
 
     @PostMapping
     public ResponseEntity<BookingDTO> createBooking(@Valid @RequestBody BookingRequestDTO bookingRequestDTO,
-                                                    @AuthenticationPrincipal Jwt jwt) {
+                                                    @AuthenticationPrincipal Jwt jwt,
+                                                    @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         Long userId = Long.valueOf(Objects.requireNonNull(jwt.getSubject()));
-        BookingDTO createdBookingDTO = bookingService.createBooking(bookingRequestDTO, userId);
+        BookingDTO createdBookingDTO = bookingService.createBooking(bookingRequestDTO, userId, idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(createdBookingDTO);
     }
 

@@ -76,4 +76,9 @@ public class GlobalExceptionHandler {
     public ResponseEntity<String> optimisticLockException(ObjectOptimisticLockingFailureException ex) {
         return new ResponseEntity<>("Booking was changed by someone else, try again", HttpStatus.CONFLICT);
     }
+
+    @ExceptionHandler(InvalidIdempotencyKeyException.class)
+    public ResponseEntity<String> invalidIdempotencyKeyException(InvalidIdempotencyKeyException ex) {
+        return new ResponseEntity<>(ex.getMessage(), HttpStatus.BAD_REQUEST);
+    }
 }
